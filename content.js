@@ -8,22 +8,22 @@ let previousSelection = "";
 
 function detect_language_type(word){
   const language_list =  [
-    { lang: "zh-CN", regex: /[\u4e00-\u9fff]/ },       // CJK Unified Ideographs (Chinese)
-    { lang: "ja",    regex: /[\u3040-\u309f\u30a0-\u30ff]/ }, // Hiragana + Katakana
-    { lang: "ko",    regex: /[\uac00-\ud7af\u1100-\u11ff]/ }, // Hangul
-    { lang: "ru",    regex: /[\u0400-\u04ff]/ },       // Cyrillic
-    { lang: "ar",    regex: /[\u0600-\u06ff]/ },       // Arabic
-    { lang: "he",    regex: /[\u0590-\u05ff]/ },       // Hebrew
-    { lang: "th",    regex: /[\u0e00-\u0e7f]/ },       // Thai
-    { lang: "hi",    regex: /[\u0900-\u097f]/ },       // Devanagari (Hindi)
-    { lang: "el",    regex: /[\u0370-\u03ff]/ },       // Greek
+    { lang: "zh-CN", name: "Chinese", regex: /[\u4e00-\u9fff]/ },            // CJK Unified Ideographs (Chinese)
+    { lang: "ja", name: "Japanese", regex: /[\u3040-\u309f\u30a0-\u30ff]/ }, // Hiragana + Katakana
+    { lang: "ko", name: "Korean", regex: /[\uac00-\ud7af\u1100-\u11ff]/ },   // Hangul
+    { lang: "ru", name: "Russian", regex: /[\u0400-\u04ff]/ },               // Cyrillic
+    { lang: "ar", name: "Arabic", regex: /[\u0600-\u06ff]/ },                // Arabic
+    { lang: "he", name: "Hebrew", regex: /[\u0590-\u05ff]/ },                // Hebrew
+    { lang: "th", name: "Thai", regex: /[\u0e00-\u0e7f]/ },                  // Thai
+    { lang: "hi", name: "Hindi", regex: /[\u0900-\u097f]/ },                 // Devanagari (Hindi)
+    { lang: "el", name: "Greek", regex: /[\u0370-\u03ff]/ },                 // Greek
   ];
   
-  for(const {lang, regex} of language_list ){
-    if(regex.test(word)) return lang;
+  for(const {lang, name, regex} of language_list ){
+    if(regex.test(word)) return {lang, name};
   }
 
-  return "en";
+  return {lang: "en", name: "English"};
 }
 
 
@@ -203,7 +203,7 @@ async function saveSelection() {
 
   let translatedWord = text; 
   let definitionHtml = "";
-  let originLang = await language_detector(text);
+  let originLang = detect_language_type(text).name;
 
   try {
     translatedWord = (await translate(text)) || text;
@@ -241,7 +241,6 @@ async function saveSelection() {
       originalHtml = `<div style="font-size: 11px; color: #999; margin-top: 10px; text-align: right;">Original: ${text}</div>`;
     }
 
-    // --- HERE added lanugage display in popup--
     textDisplay.innerHTML = `
       <div style="margin-bottom: 5px;">
         <strong style="font-size: 16px;">${translatedWord}</strong>
@@ -271,7 +270,6 @@ async function saveSelection() {
       return;
     }
 
-    // --- HERE implemented duplicate mitigation ---
     try {
       const duplicate = await isDuplicate(text);
       
@@ -292,7 +290,6 @@ async function saveSelection() {
         translatedWord : translatedWord,
         definition : plaindefinition,
         language: originLang,
-        url: location.href,
         savedAt: new Date().toISOString()
       }
     });
@@ -313,10 +310,6 @@ async function saveSelection() {
       isSaved = false;
       saveButton.disabled = false;
     }
-
-    // --- YOUR TEAMMATE'S BACKEND SYNC ON BUTTON CLICK ---
-    // If she wants the word sent to the database when the user clicks "Save":
-    // saveToWordbank(translatedWord);
   });
 }
 
@@ -334,7 +327,6 @@ async function saveToWordbank(selectedText) {
       type: 'WORDBANK_SAVE_TOKEN',
       text: text,
       source_language: 'en',
-      source_url: window.location.href
     });
 
     if (response?.success) {

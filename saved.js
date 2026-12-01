@@ -41,7 +41,7 @@ function render() {
   const query = searchInput.value.trim().toLocaleLowerCase();
 
   const filtered = phrases.filter(phrase =>
-    `${phrase.text ?? ""} ${phrase.originalText ?? ""} ${phrase.translatedWord ?? ""} ${phrase.url ?? ""}`
+    `${phrase.text ?? ""} ${phrase.originalText ?? ""} ${phrase.translatedWord ?? ""}`
       .toLocaleLowerCase()
       .includes(query)
   );
@@ -106,7 +106,7 @@ function render() {
       item.appendChild(original);
     }
 
-    // 3. --- HERE lanugage display on each word---
+    // 3. Display the Language of the Original Word
     if (phrase.language) {
       const lang = document.createElement("div");
       lang.style.fontSize = "12px";
@@ -125,48 +125,38 @@ function render() {
       item.appendChild(def);
     }
 
-    // 5. Metadata (URL and Date)
-    const meta = document.createElement("div");
-    meta.className = "meta";
-    meta.style.marginTop = "10px";
-
-    // Source URL
-    const source = document.createElement("span");
-    const urlString = phrase.url || "";
-    
-    try {
-      const url = new URL(urlString);
-
-      if (url.protocol === "https:" || url.protocol === "http:") {
-        const link = document.createElement("a");
-        link.href = url.href;
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-        link.textContent = `↗ ${url.hostname}`;
-        source.appendChild(link);
-      } else {
-        source.textContent = urlString || "Source unavailable";
-      }
-    } catch {
-      source.textContent = urlString || "Source unavailable";
-    }
+    // 5. Display Date Saved
+    const time = document.createElement("div");
+    time.style.marginTop = "10px";
 
     // Saved date
-    const time = document.createElement("span");
     const date = new Date(phrase.savedAt);
 
     time.textContent = Number.isNaN(date.getTime())
       ? "Date unavailable"
       : `Saved ${date.toLocaleString()}`;
 
-    meta.append(source, time);
-    item.appendChild(meta);
+    item.appendChild(time);
     list.appendChild(item);
 
   
     // Delete specific words
     const deleteButton = document.createElement("button");
     deleteButton.textContent = "Delete";
+    Object.assign(deleteButton.style, {
+      position: "absolute",
+      right: "16px",
+      bottom: "16px",
+      padding: "6px 11px",
+      border: "1px solid var(--border)",
+      borderRadius: "12px",
+      background: "var(--bg)",
+      color: "var(--ink)",
+      font: "inherit",
+      fontSize: "12px",
+      fontWeight: "500",
+      cursor: "pointer",
+    });
 
     item.appendChild(deleteButton);
     list.appendChild(item);
@@ -220,8 +210,7 @@ async function displayPhrases() {
 
   } catch (error) {
     console.error("Could not load vocabulary:", error);
-    list.textContent =
-      "Could not load saved phrases. Please reload the page.";
+    list.textContent = "Could not load saved phrases. Please reload the page.";
   }
 }
 
