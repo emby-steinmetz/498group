@@ -10,11 +10,9 @@
     "identity"
   ],
   "host_permissions": [
-    "https://ws.detectlanguage.com/*",
-    "https://api.mymemory.translated.net/*",
+    "https://translate.googleapis.com/*",
     "https://api.datamuse.com/*",
-    "http://100.87.150.51/*",
-    "https://www.googleapis.com/*"
+    "http://100.87.150.51/*"
   ],
   "action": {
     "default_title": "View saved phrases"
