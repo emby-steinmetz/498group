@@ -3,84 +3,50 @@ let translationBox = null;
 let previousSelection = "";
 
 // -----------------------------------------
-// YOUR TRANSLATION & DICTIONARY LOGIC
+//  TRANSLATION & DICTIONARY LOGIC
 // -----------------------------------------
 
-function detect_language_type(word){
-  const language_list =  [
-    { lang: "zh-CN", name: "Chinese", regex: /[\u4e00-\u9fff]/ },            // CJK Unified Ideographs (Chinese)
-    { lang: "ja", name: "Japanese", regex: /[\u3040-\u309f\u30a0-\u30ff]/ }, // Hiragana + Katakana
-    { lang: "ko", name: "Korean", regex: /[\uac00-\ud7af\u1100-\u11ff]/ },   // Hangul
-    { lang: "ru", name: "Russian", regex: /[\u0400-\u04ff]/ },               // Cyrillic
-    { lang: "ar", name: "Arabic", regex: /[\u0600-\u06ff]/ },                // Arabic
-    { lang: "he", name: "Hebrew", regex: /[\u0590-\u05ff]/ },                // Hebrew
-    { lang: "th", name: "Thai", regex: /[\u0e00-\u0e7f]/ },                  // Thai
-    { lang: "hi", name: "Hindi", regex: /[\u0900-\u097f]/ },                 // Devanagari (Hindi)
-    { lang: "el", name: "Greek", regex: /[\u0370-\u03ff]/ },                 // Greek
-  ];
-  
-  for(const {lang, name, regex} of language_list ){
-    if(regex.test(word)) return {lang, name};
-  }
 
-  return {lang: "en", name: "English"};
-}
-
-
-async function language_detector(word) {
-  const API_KEY = '2c891f5edac1adbb9d0495bc7888cdab'; 
-  const url = 'https://ws.detectlanguage.com/v3/detect';
-
+function languageName(code) {
+  if (!code) return "Unknown";
   try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${API_KEY}`,
-        'Content-Type': 'application/x-www-form-urlencoded'
-      },
-      body: `q=${encodeURIComponent(word)}`
-    });
-
-    if (!res.ok) {
-      console.error(`API Error: ${res.status}`);
-      return detect_language_type(word); // Fallback to regex if API fails
-    }
-
-    const data = await res.json();
-    
-    if (Array.isArray(data) && data.length > 0) {
-      const topMatch = data[0];
-      console.log(`Detected: ${topMatch.language} (Confidence: ${topMatch.score})`);
-      return topMatch.language;
-    }
-    
-    return detect_language_type(word);
-  } catch (error) {
-    console.error("Detection failed:", error);
-    return detect_language_type(word);
+    return new Intl.DisplayNames(["en"], { type: "language" }).of(code) || code;
+  } catch {
+    return code;
   }
 }
 
 
-async function translate(word){
-  let type = await language_detector(word);
-  
-  if(type === "en") return word;
 
-  if (type === "zh") type = "zh-CN"; 
 
-  const lan_pair = `${type}|en`;
-  const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(word)}&langpair=${encodeURIComponent(lan_pair)}`;
+async function translateGoogle(text, targetLang = "en", sourceLang = "auto") {
+  const url = new URL("https://translate.googleapis.com/translate_a/single");
+  url.searchParams.set("client", "gtx");
+  url.searchParams.set("sl", sourceLang);
+  url.searchParams.set("tl", targetLang);
+  url.searchParams.set("dt", "t");
+  url.searchParams.set("q", text);
 
-  const res = await fetch(url);
-  const data = await res.json();
-
-  if(data.responseStatus === 200){
-    return data.responseData.translatedText;
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status} ${response.statusText}`);
   }
-  return word;
-}
 
+  const data = await response.json();
+
+  // data[0] = [ ["translated chunk", "original chunk", ...], ... ]
+  const parts = (data[0] || [])
+    .filter((seg) => Array.isArray(seg) && typeof seg[0] === "string" && seg[0])
+    .map((seg) => seg[0]);
+
+  const detectedLang = data[2] || sourceLang;
+
+  return {
+    text: parts.join(""),
+    detectedLang,
+    langName: languageName(detectedLang),
+  };
+}
 
 async function getDefinition(word) {
   try {
@@ -203,17 +169,28 @@ async function saveSelection() {
 
   let translatedWord = text; 
   let definitionHtml = "";
-  let originLang = detect_language_type(text).name;
+  let originLangCode = "unknown";
+  let originLang = "Unknown";
 
-  try {
-    translatedWord = (await translate(text)) || text;
-    
-    if (text.split(" ").length === 1) {
+try {
+    const result = await translateGoogle(text, "en", "auto");
+    originLangCode = result.detectedLang || "unknown";
+    originLang     = result.langName     || "Unknown";
+
+    // If the source is already English (or Google returned nothing),
+    // show the source verbatim — no point "translating" English to English.
+    translatedWord = (originLangCode === "en" || !result.text) ? text : result.text;
+
+    // Check the TRANSLATION, not the source — a single Arabic word can
+    // translate to a multi-word English phrase, and vice versa.
+    const isSingleWord = !translatedWord.trim().includes(" ");
+
+    if (isSingleWord) {
       const cleanEnglishWord = translatedWord.replace(/[^a-zA-Z]/g, "").toLowerCase().trim();
-      
+
       if (cleanEnglishWord.length > 0) {
         const info = await getDefinition(cleanEnglishWord);
-        
+
         if (info) {
           let synHtml = "";
           if (info.synonyms.length > 0) {
@@ -231,7 +208,7 @@ async function saveSelection() {
             ${antHtml}
           `;
         } else {
-           definitionHtml = `<div style="color: red; font-size: 11px;">Could not find definition for "${cleanEnglishWord}"</div>`;
+          definitionHtml = `<div style="color: red; font-size: 11px;">Could not find definition for "${cleanEnglishWord}"</div>`;
         }
       }
     }
@@ -255,8 +232,17 @@ async function saveSelection() {
     `;
 
   } catch (error) {
-    console.error("Error updating box:", error);
-    textDisplay.textContent = "Error loading details."; 
+    console.error("Translation failed:", error);
+    // Graceful fallback: show the original text, unknown language, red note.
+    textDisplay.innerHTML = `
+      <div style="margin-bottom: 5px;">
+        <strong style="font-size: 16px;">${text}</strong>
+      </div>
+      <div style="font-size: 12px; color: #000000; margin-bottom: 5px;">
+      Language: Unknown
+      </div>
+      <div style="color: red; font-size: 11px;">Translation unavailable</div>
+    `;
   }
 
   let isSaved = false;
@@ -303,10 +289,6 @@ async function saveSelection() {
       saveButton.textContent = "Save failed!";
       saveButton.style.backgroundColor = "#dc3545"; 
 
-      isSaved = false;
-      saveButton.disabled = false;
-    }
-    finally {
       isSaved = false;
       saveButton.disabled = false;
     }
