@@ -1,103 +1,102 @@
+'use strict';
+
 const http = require('node:http');
 const db = require('./database');
+const { handleWordbankSync } = require('./wordbank-sync');
 
-const { handleWordbankSync } = require("./wordbank-sync");
+// Keep the team's current Tailscale address as the default.
+// Environment overrides also allow local testing or a different server.
+const HOST = process.env.WORDBANK_HOST || '100.87.150.51';
+const PORT = Number(process.env.WORDBANK_PORT || 3000);
 
-
-const HOST = '100.87.150.51';
-const PORT = 3000;
-
-// Helper function for JSON responses.
 function sendJSON(res, status, data) {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8'
   });
-
   res.end(JSON.stringify(data));
 }
 
 const server = http.createServer((req, res) => {
+  let pathname;
+  try {
+    pathname = new URL(req.url, 'http://localhost').pathname;
+  } catch {
+    return sendJSON(res, 400, { error: 'Invalid URL' });
+  }
 
-  const pathname = new URL(req.url, 'http://localhost').pathname;
-
-
-  if (pathname === "/wordbank") {
+  // Google-authenticated sync of whole wordbanks. The companion
+  // wordbank-sync.js accepts the new objects without a URL field.
+  if (pathname === '/wordbank') {
     void handleWordbankSync(req, res);
     return;
   }
 
-  // GET: Retrieve all saved tokens.
+  // Older individual-token endpoints are retained for compatibility.
   if (req.method === 'GET' && pathname === '/tokens') {
-
-    const tokens = db.prepare(`
-      SELECT * FROM tokens ORDER BY id DESC
-    `).all();
-
+    const tokens = db.prepare(
+      'SELECT * FROM tokens ORDER BY id DESC'
+    ).all();
     return sendJSON(res, 200, tokens);
   }
 
-  // GET: Retrieve translations.
   if (req.method === 'GET' && pathname === '/translations') {
-
-    const translations = db.prepare(`
-      SELECT * FROM translations ORDER BY id DESC
-    `).all();
-
+    const translations = db.prepare(
+      'SELECT * FROM translations ORDER BY id DESC'
+    ).all();
     return sendJSON(res, 200, translations);
   }
 
-  // POST: Save a token or translation.
   if (req.method === 'POST' &&
       (pathname === '/tokens' || pathname === '/translations')) {
-
-    let body = '';
+    const chunks = [];
+    let size = 0;
     let tooLarge = false;
 
     req.on('data', chunk => {
-      body += chunk;
-
-      if (body.length > 16000) {
+      size += chunk.length;
+      if (size > 16000) {
         tooLarge = true;
-        req.destroy();
+      } else if (!tooLarge) {
+        chunks.push(chunk);
       }
     });
 
     req.on('end', () => {
-      if (tooLarge) return;
-
-      let data;
-
-      try {
-        data = JSON.parse(body);
-      } catch {
-        return sendJSON(res, 400, {
-          error: 'Invalid JSON'
+      if (tooLarge) {
+        return sendJSON(res, 413, {
+          error: 'Request body is too large'
         });
       }
 
-      if (!data || typeof data !== 'object') {
+      let data;
+      try {
+        data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      } catch {
+        return sendJSON(res, 400, { error: 'Invalid JSON' });
+      }
+
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
         return sendJSON(res, 400, {
           error: 'Expected a JSON object'
         });
       }
 
       if (pathname === '/tokens') {
-
-        const { text, source_language, source_url = null } = data;
+        // A token needs text and source language, but not source_url.
+        const { text, source_language } = data;
 
         if (typeof text !== 'string' || !text.trim() ||
             typeof source_language !== 'string' ||
-            !source_language.trim() ||
-            (source_url !== null && typeof source_url !== 'string')) {
+            !source_language.trim()) {
           return sendJSON(res, 400, {
             error: 'Invalid token data'
           });
         }
 
         const result = db.prepare(`
-          INSERT INTO tokens (text, source_language, source_url)
-          VALUES (?, ?, ?)
-        `).run(text, source_language, source_url);
+          INSERT INTO tokens (text, source_language)
+          VALUES (?, ?)
+        `).run(text, source_language);
 
         return sendJSON(res, 201, {
           message: 'Token saved!',
@@ -120,7 +119,7 @@ const server = http.createServer((req, res) => {
       try {
         const result = db.prepare(`
           INSERT INTO translations
-          (token_id, target_language, translated_text)
+            (token_id, target_language, translated_text)
           VALUES (?, ?, ?)
         `).run(token_id, target_language, translated_text);
 
@@ -128,7 +127,6 @@ const server = http.createServer((req, res) => {
           message: 'Translation saved!',
           id: Number(result.lastInsertRowid)
         });
-
       } catch {
         return sendJSON(res, 400, {
           error: 'Could not save translation. Check token_id.'
@@ -136,22 +134,30 @@ const server = http.createServer((req, res) => {
       }
     });
 
+    req.on('error', error => {
+      console.error('Request error:', error.message);
+      if (!res.headersSent) {
+        sendJSON(res, 400, {
+          error: 'Could not read request body'
+        });
+      }
+    });
+
     return;
   }
 
-  // Homepage.
   if (req.method === 'GET' && pathname === '/') {
     res.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8'
     });
 
     return res.end(`
-      <h1>Welcome to Wordbank! 🩷</h1>
+      <h1>Welcome to Wordbank!</h1>
       <p>Our translation database is connected!</p>
     `);
   }
 
-  sendJSON(res, 404, { error: 'Not found' });
+  return sendJSON(res, 404, { error: 'Not found' });
 });
 
 server.listen(PORT, HOST, () => {

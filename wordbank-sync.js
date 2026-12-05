@@ -1,4 +1,3 @@
-
 const databaseModule = require('./database');
 const db = databaseModule.db ?? databaseModule;
 
@@ -14,45 +13,12 @@ const ALLOWED_GOOGLE_CLIENT_IDS = new Set([
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_PHRASES = 5000;
 
-// Create the wordbank tables if they do not already exist.
-db.exec(`
-  CREATE TABLE IF NOT EXISTS wordbank_users (
-    google_sub TEXT PRIMARY KEY,
-    email TEXT,
-    display_name TEXT,
-    last_saved_at TEXT
-  );
-
-  CREATE TABLE IF NOT EXISTS wordbank_phrases (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    google_sub TEXT NOT NULL,
-    text TEXT NOT NULL,
-    url TEXT NOT NULL,
-    saved_at TEXT NOT NULL,
-    FOREIGN KEY (google_sub)
-      REFERENCES wordbank_users(google_sub)
-      ON DELETE CASCADE
-  );
-
-  CREATE INDEX IF NOT EXISTS idx_wordbank_phrases_user
-    ON wordbank_phrases(google_sub);
-`);
-
-// Existing databases may have been created before the extension supported
-// translated words and definitions. Add these columns without deleting data.
-const phraseColumns = new Set(
-  db.prepare('PRAGMA table_info(wordbank_phrases)')
-    .all()
-    .map(column => column.name)
-);
-
-if (!phraseColumns.has('translated_word')) {
-  db.exec("ALTER TABLE wordbank_phrases ADD COLUMN translated_word TEXT NOT NULL DEFAULT ''");
-}
-
-if (!phraseColumns.has('definition')) {
-  db.exec("ALTER TABLE wordbank_phrases ADD COLUMN definition TEXT NOT NULL DEFAULT ''");
-}
+// database.js creates and upgrades tables. Some existing databases still
+// have a NOT NULL url column; use an empty placeholder for those databases
+// without putting URLs into the current sync format.
+const legacyUrlColumn = db.prepare('PRAGMA table_info(wordbank_phrases)')
+  .all()
+  .some(column => column.name === 'url');
 
 
 function reply(res, status, data) {
@@ -140,7 +106,6 @@ async function googleUserFromRequest(req) {
     tokenInfo.aud ??
     tokenInfo.audience;
 
-  // UPDATED:
   // Accept either our Chrome Extension client
   // or our Web Application client.
   // Reject tokens belonging to other applications.
@@ -224,6 +189,7 @@ function validatePhrases(body) {
     const text = phrase?.originalText ?? phrase?.text;
     const translatedWord = phrase?.translatedWord ?? '';
     const definition = phrase?.definition ?? '';
+    const language = phrase?.language ?? 'Unknown';
 
     if (
       typeof text !== 'string' ||
@@ -233,19 +199,20 @@ function validatePhrases(body) {
       translatedWord.length > 2000 ||
       typeof definition !== 'string' ||
       definition.length > 10000 ||
-      typeof phrase.url !== 'string' ||
-      phrase.url.length > 4000 ||
-      typeof phrase.savedAt !== 'string' ||
+      typeof language !== 'string' ||
+      language.length > 200 ||
+      typeof phrase?.savedAt !== 'string' ||
       !Number.isFinite(Date.parse(phrase.savedAt))
     ) {
       throw httpError(400, `Invalid phrase at position ${index + 1}`);
     }
 
+    // Ignore any legacy url property supplied by older imports.
     return {
       text,
       translatedWord,
       definition,
-      url: phrase.url,
+      language,
       savedAt: phrase.savedAt
     };
   });
@@ -269,7 +236,7 @@ const getUser = db.prepare(`
 
 const getPhrases = db.prepare(`
   SELECT text, translated_word AS translatedWord, definition,
-         url, saved_at AS savedAt
+         language, saved_at AS savedAt
   FROM wordbank_phrases
   WHERE google_sub = ?
   ORDER BY id
@@ -280,9 +247,13 @@ const deletePhrases = db.prepare(`
   WHERE google_sub = ?
 `);
 
-const insertPhrase = db.prepare(`
+const insertPhrase = db.prepare(legacyUrlColumn ? `
   INSERT INTO wordbank_phrases
-    (google_sub, text, translated_word, definition, url, saved_at)
+    (google_sub, text, translated_word, definition, language, saved_at, url)
+  VALUES (?, ?, ?, ?, ?, ?, '')
+` : `
+  INSERT INTO wordbank_phrases
+    (google_sub, text, translated_word, definition, language, saved_at)
   VALUES (?, ?, ?, ?, ?, ?)
 `);
 
@@ -312,7 +283,7 @@ async function handleWordbankSync(req, res) {
         originalText: phrase.text,
         translatedWord: phrase.translatedWord,
         definition: phrase.definition,
-        url: phrase.url,
+        language: phrase.language,
         savedAt: phrase.savedAt
       }));
 
@@ -350,7 +321,7 @@ async function handleWordbankSync(req, res) {
             phrase.text,
             phrase.translatedWord,
             phrase.definition,
-            phrase.url,
+            phrase.language,
             phrase.savedAt
           );
         }
